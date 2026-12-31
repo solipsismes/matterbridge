@@ -1,58 +1,54 @@
 name: Development
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   lint:
-    name: golangci-lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 20
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v3
+      - uses: actions/setup-go@v6
         with:
-          version: latest
-          args: "-v --new-from-rev HEAD~5 --timeout=5m"
+          go-version: '1.24.x'
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.64.8
+          args: --new-from-rev HEAD~5 --timeout=5m --modules-download-mode=vendor
   test-build-upload:
-    strategy:
-      matrix:
-        go-version: [1.22.x]
-        platform: [ubuntu-latest]
-    runs-on: ${{ matrix.platform }}
+    runs-on: ubuntu-latest
     steps:
-    - name: Install Go
-      uses: actions/setup-go@v3
-      with:
-        go-version: ${{ matrix.go-version }}
-        stable: false
-    - name: Checkout code
-      uses: actions/checkout@v3
-      with:
+      - uses: actions/checkout@v6
+        with:
           fetch-depth: 0
-    - name: Test
-      run: go test ./... -mod=vendor
-    - name: Build
-      run: |
-        mkdir -p output/{win,lin,arm,mac}
-        VERSION=$(git describe --tags)
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -X github.com/42wim/matterbridge/version.GitHash=$(git log --pretty=format:'%h' -n 1)" -o output/lin/matterbridge-$VERSION-linux-amd64
-        CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-s -X github.com/42wim/matterbridge/version.GitHash=$(git log --pretty=format:'%h' -n 1)" -o output/win/matterbridge-$VERSION-windows-amd64.exe
-        CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -X github.com/42wim/matterbridge/version.GitHash=$(git log --pretty=format:'%h' -n 1)" -o output/mac/matterbridge-$VERSION-darwin-amd64
-    - name: Upload linux 64-bit
-      if: startsWith(matrix.go-version,'1.22')
-      uses: actions/upload-artifact@v3
-      with:
-        name: matterbridge-linux-64bit
-        path: output/lin
-    - name: Upload windows 64-bit
-      if: startsWith(matrix.go-version,'1.22')
-      uses: actions/upload-artifact@v3
-      with:
-        name: matterbridge-windows-64bit
-        path: output/win
-    - name: Upload darwin 64-bit
-      if: startsWith(matrix.go-version,'1.22')
-      uses: actions/upload-artifact@v3
-      with:
-        name: matterbridge-darwin-64bit
-        path: output/mac
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test -mod=vendor ./...
+      - name: Build
+        run: |
+          version=$(git describe --tags --always)
+          hash=$(git rev-parse --short HEAD)
+          for os in linux windows darwin; do
+            mkdir -p "output/$os"
+            file="output/$os/matterbridge-$version-$os-amd64"
+            if [[ $os == windows ]]; then file+='.exe'; fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH=amd64 go build -mod=vendor -ldflags "-s -X github.com/42wim/matterbridge/version.GitHash=$hash" -o "$file" .
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: matterbridge-linux-64bit
+          path: output/linux
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: matterbridge-windows-64bit
+          path: output/windows
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: matterbridge-darwin-64bit
+          path: output/darwin
+          if-no-files-found: error
